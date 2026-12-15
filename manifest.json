@@ -1,0 +1,10 @@
+{
+  "name": "HFE Mastery — FSRS",
+  "short_name": "HFE FSRS",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "he",
+  "dir": "rtl"
+}

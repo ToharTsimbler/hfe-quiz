@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>HFE Mastery — FSRS</title>
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --text: #f1f5f9; --muted: #94a3b8;
+      --accent: #38bdf8; --ok: #22c55e; --warn: #eab308; --err: #ef4444; --border: #334155;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+      padding: 12px 12px 76px; max-width: 680px; margin-inline: auto;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 4px 12px; border-bottom: 1px solid var(--border); margin-bottom: 12px;
+    }
+    header h1 { font-size: 1.05rem; margin: 0; }
+    .pill { font-size: 0.78rem; padding: 3px 8px; border-radius: 999px; background: #334155; color: var(--text); }
+    .pill.OK { background: #14532d; color: #86efac; }
+    .pill.TIGHT { background: #713f12; color: #fde047; }
+    .pill.OVERLOAD { background: #7f1d1d; color: #fca5a5; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px; margin-bottom: 12px;
+    }
+    .meta { font-size: 0.82rem; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+    .prompt { font-size: 1.08rem; font-weight: 600; margin: 10px 0 14px; }
+    .opt-list { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
+    .opt-item { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 0.95rem; }
+    .opt-item.correct { border-color: var(--ok); background: rgba(34,197,94,0.12); }
+    .opt-item.wrong { border-color: var(--err); background: rgba(239,68,68,0.12); }
+    .btn-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+    .btn-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button {
+      font: inherit; border: 1px solid var(--border); border-radius: 10px;
+      padding: 11px 8px; cursor: pointer; background: #334155; color: var(--text); font-weight: 600;
+    }
+    button:active { transform: scale(0.98); }
+    .btn-conf { background: #0369a1; border-color: #0284c7; }
+    .btn-unsure { background: #334155; border-color: #475569; }
+    .btn-next { width: 100%; background: var(--ok); color: #052e16; border: none; margin-top: 10px; padding: 13px; font-size: 1rem; }
+    .btn-danger { background: #7f1d1d; border-color: #991b1b; }
+    .feedback { margin-top: 12px; padding: 12px; border-radius: 10px; background: #0f172a; border: 1px solid var(--border); font-size: 0.92rem; }
+    .nav {
+      position: fixed; bottom: 0; left: 0; right: 0; background: #1e293b;
+      border-top: 1px solid var(--border); display: flex; justify-content: space-around;
+      padding: 8px 6px; max-width: 680px; margin-inline: auto;
+    }
+    .nav button { background: transparent; border: none; color: var(--muted); font-size: 0.85rem; padding: 6px 10px; }
+    .nav button.active { color: var(--accent); }
+    .hidden { display: none !important; }
+    .stat-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+    input[type="number"] {
+      width: 90px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font: inherit;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📘 HFE FSRS</h1>
+    <span id="statusPill" class="pill">טוען...</span>
+  </header>
+
+  <main id="view-study"></main>
+  <section id="view-stats" class="hidden"></section>
+  <section id="view-leeches" class="hidden"></section>
+  <section id="view-settings" class="hidden"></section>
+
+  <nav class="nav">
+    <button id="tab-study" class="active" onclick="switchTab('study')">תרגול</button>
+    <button id="tab-stats" onclick="switchTab('stats')">סטטיסטיקה</button>
+    <button id="tab-leeches" onclick="switchTab('leeches')">מוקפאים</button>
+    <button id="tab-settings" onclick="switchTab('settings')">הגדרות</button>
+  </nav>
+
+  <script src="app.js"></script>
+</body>
+</html>
