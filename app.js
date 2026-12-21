@@ -4,10 +4,10 @@ const SOURCE_LABELS = {
   relearn: "🔁 חזרה על טעות מהסשן",
   relearn_early: "🔁 חזרה מוקדמת על טעות",
   due_review: "🧠 שינון מרווח (Due)",
-  new_core: "🆕 מושג חדש (CORE)",
+  new_core: "🆕 מושג חדש",
   new_ahead: "⏩ מושג חדש (הקדמה)",
-  deadline_reinforce: "⚡ חיזוק לקראת מבחן",
-  extra_new: "🚀 תרגול בונוס"
+  deadline_reinforce: "⚡ חיזוק מושג חלש",
+  extra_new: "🚀 מושג חדש (בונוס)"
 };
 
 const Rating = { AGAIN: 1, HARD: 2, GOOD: 3, EASY: 4 };
@@ -87,14 +87,15 @@ function defaultState() {
   const t = todayIso();
   return {
     config: {
-      total_days: 45, daily_budget_sec: 1800, target_retention: 0.90,
-      new_cutoff_ratio: 0.78, base_exposures_unseen: 5.0, lapse_safety_multiplier: 1.20,
-      leech_lapse_threshold: 4, relearn_delay_sec: 300, review_budget_cap_ratio: 0.75,
+      total_days: 30, daily_budget_sec: 1800, target_retention: 0.90,
+      new_cutoff_ratio: 0.90, base_exposures_unseen: 5.0, lapse_safety_multiplier: 1.20,
+      leech_lapse_threshold: 4, relearn_delay_sec: 180, review_budget_cap_ratio: 0.75,
       ema_sec_per_question: 35.0, ema_alpha: 0.15, start_date_iso: t, last_active_date_iso: t
     },
     runtime: {
       session_elapsed_sec: 0, relearn_queue: [], new_introduced_today: 0,
-      daily_new_quota: 0, current_day: 1, last_concept_id: null, extra_time_mode: false
+      daily_new_quota: 0, current_day: 1, last_concept_id: null,
+      extra_time_mode: true, questions_answered_session: 0
     },
     memory: {},
     flagged_variants: {}
@@ -109,7 +110,12 @@ function saveState() {
     flagged_variants: ENGINE.flagged_variants
   };
   for (const c of Object.values(ENGINE.concepts)) {
-    out.memory[c.concept_id] = { tier: c.tier, state: c.state, last_variant_id: c.last_variant_id };
+    out.memory[c.concept_id] = {
+      tier: c.tier,
+      state: c.state,
+      last_variant_id: c.last_variant_id,
+      last_correct_display: c.last_correct_display ?? null
+    };
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
 }
@@ -153,7 +159,7 @@ function getDueConcepts() {
   const day = ENGINE.runtime.current_day;
   const due = [];
   for (const c of Object.values(ENGINE.concepts)) {
-    if (c.tier !== "core" || c.state.reps === 0) continue;
+    if (c.tier === "leech" || c.state.reps === 0) continue;
     const rNow = retrievability(day - c.state.last_review_day, c.state.stability);
     if (rNow <= ENGINE.config.target_retention + 1e-6) due.push(c);
   }
@@ -170,16 +176,10 @@ function getDueConcepts() {
 
 function recomputeDailyQuota() {
   const day = ENGINE.runtime.current_day;
-  const cutoff = Math.max(1, Math.floor(ENGINE.config.total_days * ENGINE.config.new_cutoff_ratio));
-  const estDueSec = getDueConcepts().length * ENGINE.config.ema_sec_per_question;
-  if (day <= cutoff && estDueSec < ENGINE.config.daily_budget_sec * ENGINE.config.review_budget_cap_ratio) {
-    const unseenCore = Object.values(ENGINE.concepts).filter(c => c.tier === "core" && c.state.reps === 0).length;
-    const daysLeft = Math.max(1, cutoff - day + 1);
-    const totalStart = unseenCore + ENGINE.runtime.new_introduced_today;
-    ENGINE.runtime.daily_new_quota = Math.ceil(totalStart / daysLeft);
-  } else {
-    ENGINE.runtime.daily_new_quota = ENGINE.runtime.new_introduced_today;
-  }
+  const daysLeft = Math.max(1, ENGINE.config.total_days - day + 1);
+  const unseen = Object.values(ENGINE.concepts).filter(c => c.tier !== "leech" && c.state.reps === 0).length;
+  const totalStart = unseen + ENGINE.runtime.new_introduced_today;
+  ENGINE.runtime.daily_new_quota = Math.max(10, Math.ceil(totalStart / daysLeft));
 }
 
 function syncCalendarDay() {
@@ -192,7 +192,7 @@ function syncCalendarDay() {
     ENGINE.runtime.relearn_queue = [];
     ENGINE.runtime.new_introduced_today = 0;
     ENGINE.runtime.last_concept_id = null;
-    ENGINE.runtime.extra_time_mode = false;
+    ENGINE.runtime.questions_answered_session = 0;
   } else {
     ENGINE.runtime.current_day = computedDay;
   }
@@ -203,15 +203,37 @@ function syncCalendarDay() {
   return rep;
 }
 
+function isOrderDependent(options) {
+  const orderPattern = /(כל התשובות|כל הטענות|כל ההיגדים|אף תשובה|אף אחת|אף אחד מה|אף לא אחד|תשובות\s+[א-ד]|היגדים\s+[א-ד]|טענות\s+[א-ד]|סעיפים\s+[א-ד]|[א-ד]['׳]?\s*ו[-־]?[א-ד]['׳]?|[א-ד]['׳]?\s*[-–]\s*[א-ד]['׳]?|לעיל|הקודמות|all of the above|none of the above|both\s+[a-d])/i;
+  return options.some(opt => orderPattern.test(String(opt || "")));
+}
+
 function pickVariant(c) {
   const pool = c.variants.filter(v => v.variant_id !== c.last_variant_id);
   const chosen = (pool.length ? pool : c.variants)[Math.floor(Math.random() * (pool.length || c.variants.length))];
   c.last_variant_id = chosen.variant_id;
+
   const opts = chosen.options.map((text, origIdx) => ({ origIdx, text }));
-  for (let i = opts.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [opts[i], opts[j]] = [opts[j], opts[i]];
+
+  if (!isOrderDependent(chosen.options)) {
+    const prevCorrectPos = c.last_correct_display;
+    let attempts = 0;
+    do {
+      for (let i = opts.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [opts[i], opts[j]] = [opts[j], opts[i]];
+      }
+      attempts++;
+    } while (
+      prevCorrectPos !== null &&
+      prevCorrectPos !== undefined &&
+      opts.length > 1 &&
+      opts.findIndex(o => o.origIdx === chosen.correct_index) === prevCorrectPos &&
+      attempts < 10
+    );
   }
+
+  c.last_correct_display = opts.findIndex(o => o.origIdx === chosen.correct_index);
   return { variant: chosen, shuffled: opts };
 }
 
@@ -222,9 +244,11 @@ function emit(c, source) {
 }
 
 function getNextQuestion() {
-  const rt = ENGINE.runtime, cfg = ENGINE.config;
-  if (!rt.extra_time_mode && rt.session_elapsed_sec >= cfg.daily_budget_sec) return null;
+  const rt = ENGINE.runtime;
+  const allActive = Object.values(ENGINE.concepts).filter(c => c.tier !== "leech");
+  if (!allActive.length) return null;
 
+  // 1. חזרה על טעות שהבשילה בסשן הנוכחי
   for (let i = 0; i < rt.relearn_queue.length; i++) {
     const [cid, unlockT] = rt.relearn_queue[i];
     if (rt.session_elapsed_sec >= unlockT && cid !== rt.last_concept_id) {
@@ -234,34 +258,33 @@ function getNextQuestion() {
     }
   }
 
+  const unseen = allActive
+    .filter(c => c.state.reps === 0)
+    .sort((a, b) => (b.importance_weight - a.importance_weight) || (Math.random() - 0.5));
+
   const due = getDueConcepts();
+
+  // 2. שילוב יציב של מושגים חדשים (~1 מכל 3 שאלות) כדי לכסות ~300 מושגים בחודש ב-30 שאלות ביום
+  const qCount = rt.questions_answered_session || 0;
+  const shouldInjectNew = unseen.length > 0 && (qCount % 3 === 0 || !due.length);
+  if (shouldInjectNew) {
+    rt.new_introduced_today++;
+    return emit(unseen[0], "new_core");
+  }
+
+  // 3. חזרות מרווחות (Due)
   if (due.length) {
     const pick = due.find(c => c.concept_id !== rt.last_concept_id) || due[0];
     return emit(pick, "due_review");
   }
 
-  const unseenCore = Object.values(ENGINE.concepts)
-    .filter(c => c.tier === "core" && c.state.reps === 0)
-    .sort((a, b) => b.importance_weight - a.importance_weight);
-
-  if (rt.new_introduced_today < rt.daily_new_quota && unseenCore.length) {
+  // 4. אם אין Due — משיך עם חדשים
+  if (unseen.length) {
     rt.new_introduced_today++;
-    return emit(unseenCore[0], "new_core");
+    return emit(unseen[0], "new_ahead");
   }
 
-  const cutoff = Math.max(1, Math.floor(cfg.total_days * cfg.new_cutoff_ratio));
-  const maxCap = Math.max(rt.daily_new_quota * 2, rt.daily_new_quota + 8);
-  const tomorrow = rt.current_day + 1;
-  const dueTom = Object.values(ENGINE.concepts).filter(
-    c => c.tier === "core" && c.state.reps > 0 && retrievability(tomorrow - c.state.last_review_day, c.state.stability) <= cfg.target_retention + 1e-6
-  ).length;
-  const tomLoad = (dueTom * cfg.ema_sec_per_question) / Math.max(60, cfg.daily_budget_sec);
-
-  if (rt.current_day <= cutoff && (rt.extra_time_mode || (rt.new_introduced_today < maxCap && tomLoad < 0.60)) && unseenCore.length) {
-    rt.new_introduced_today++;
-    return emit(unseenCore[0], rt.extra_time_mode ? "extra_new" : "new_ahead");
-  }
-
+  // 5. חזרה מוקדמת על טעויות מהתור
   for (let i = 0; i < rt.relearn_queue.length; i++) {
     const [cid] = rt.relearn_queue[i];
     if (cid !== rt.last_concept_id) {
@@ -271,31 +294,20 @@ function getNextQuestion() {
     }
   }
 
-  const queuedIds = new Set(rt.relearn_queue.map(x => x[0]));
-  const seenCore = Object.values(ENGINE.concepts).filter(
-    c => c.tier === "core" && c.state.reps > 0 && Math.floor(c.state.last_review_day) < rt.current_day && !queuedIds.has(c.concept_id) && c.concept_id !== rt.last_concept_id
-  );
-  if (seenCore.length) {
-    seenCore.sort((a, b) =>
-      retrievability(Math.max(0.1, cfg.total_days - a.state.last_review_day), a.state.stability) -
-      retrievability(Math.max(0.1, cfg.total_days - b.state.last_review_day), b.state.stability)
-    );
-    const weakest = seenCore[0];
-    const rEnd = retrievability(Math.max(0.1, cfg.total_days - weakest.state.last_review_day), weakest.state.stability);
-    if (rEnd <= cfg.target_retention || rt.extra_time_mode) return emit(weakest, "deadline_reinforce");
-  }
-
-  if (rt.extra_time_mode && unseenCore.length) {
-    rt.new_introduced_today++;
-    return emit(unseenCore[0], "extra_new");
-  }
-  return null;
+  // 6. מצב אינסופי: שולף תמיד את המושג החלש ביותר (יציבות נמוכה ביותר) בלופ
+  const fallbackPool = allActive.filter(c => c.concept_id !== rt.last_concept_id);
+  const pool = fallbackPool.length ? fallbackPool : allActive;
+  pool.sort((a, b) => a.state.stability - b.state.stability);
+  const topSlice = pool.slice(0, Math.min(5, pool.length));
+  const chosen = topSlice[Math.floor(Math.random() * topSlice.length)];
+  return emit(chosen, "deadline_reinforce");
 }
 
 function updateStatusPill(rep) {
   const pill = document.getElementById("statusPill");
   pill.className = `pill ${rep.status}`;
-  pill.textContent = `יום ${rep.current_day}/${ENGINE.config.total_days} • ${rep.status}`;
+  const seenCount = Object.values(ENGINE.concepts).filter(c => c.state.reps > 0).length;
+  pill.textContent = `נלמדו ${seenCount}/${rep.total} • יום ${rep.current_day}`;
 }
 
 function esc(s) {
@@ -303,18 +315,13 @@ function esc(s) {
 }
 
 function renderNextQuestion() {
-  const rep = syncCalendarDay();
+  syncCalendarDay();
   const nxt = getNextQuestion();
   const el = document.getElementById("view-study");
 
   if (!nxt) {
     ACTIVE_Q = null;
-    el.innerHTML = `
-      <div class="card">
-        <h2>🎯 סיימת את היעד היומי!</h2>
-        <p>זמן יומי נדרש לכיסוי מלא: <b>${rep.req_min} דק'</b> | CORE: <b>${rep.core}</b> | OVERFLOW: <b>${rep.over}</b></p>
-        <button class="btn-next" onclick="enableExtraMode()">⚡ המשך לתרגל מעבר לתקציב היומי</button>
-      </div>`;
+    el.innerHTML = `<div class="card"><h2>אין שאלות זמינות במאגר.</h2></div>`;
     return;
   }
 
@@ -366,6 +373,7 @@ function answer(displayIdx, conf) {
   const isCorrect = displayIdx >= 0 && origChoice === correctOrig;
 
   ENGINE.runtime.session_elapsed_sec += rtSec;
+  ENGINE.runtime.questions_answered_session = (ENGINE.runtime.questions_answered_session || 0) + 1;
   ENGINE.config.ema_sec_per_question = (1 - ENGINE.config.ema_alpha) * ENGINE.config.ema_sec_per_question + ENGINE.config.ema_alpha * rtSec;
 
   const { rating, note } = mapMcqToRating(isCorrect, conf, rtSec, ENGINE.config.ema_sec_per_question);
@@ -393,8 +401,6 @@ function answer(displayIdx, conf) {
   const correctExpl = expls[String(correctOrig)] || "";
   const explText = (!isCorrect && chosenExpl) ? chosenExpl : (correctExpl || chosenExpl || fallback);
 
-  const remMin = Math.max(0, (ENGINE.config.daily_budget_sec - ENGINE.runtime.session_elapsed_sec) / 60).toFixed(1);
-  const remStr = ENGINE.runtime.extra_time_mode ? "ללא הגבלה" : `נותרו ${remMin} דק' להיום`;
   const verdict = displayIdx < 0
     ? `🎲 סומן כניחוש — הנכונה: <b>${HEB[correctDisplay]}</b>`
     : (isCorrect ? `✅ נכון! (${HEB[displayIdx]})` : `❌ טעות (בחרת ${HEB[displayIdx]}, הנכונה: <b>${HEB[correctDisplay]}</b>)`);
@@ -404,7 +410,7 @@ function answer(displayIdx, conf) {
   fb.innerHTML = `
     <div><b>${verdict}</b> | דירוג: <b>${RatingName[rating]}</b> (${rtSec.toFixed(1)} שנ')</div>
     ${explText ? `<div style="margin-top:6px;">💡 ${esc(explText)}</div>` : ""}
-    <div style="margin-top:6px;color:var(--muted);font-size:0.84rem;">📎 ${esc(c.source_slide_ref)} | יציבות: <b>${c.state.stability.toFixed(1)} ימים</b> | ${remStr}</div>
+    <div style="margin-top:6px;color:var(--muted);font-size:0.84rem;">📎 ${esc(c.source_slide_ref)} | יציבות: <b>${c.state.stability.toFixed(1)} ימים</b> | נענו היום: ${ENGINE.runtime.questions_answered_session}</div>
     ${note ? `<div style="margin-top:6px;color:#fde047;">${esc(note)}</div>` : ""}
     ${leechMsg}
     <button class="btn-next" onclick="renderNextQuestion()">▶️ מוכן לשאלה הבאה</button>`;
@@ -506,7 +512,7 @@ function renderSettings() {
 
 function applySettings() {
   const mins = Math.max(5, parseInt(document.getElementById("inpBudget").value, 10) || 30);
-  const days = Math.max(3, parseInt(document.getElementById("inpDays").value, 10) || 45);
+  const days = Math.max(3, parseInt(document.getElementById("inpDays").value, 10) || 30);
   ENGINE.config.daily_budget_sec = mins * 60;
   ENGINE.config.total_days = days;
   syncCalendarDay();
@@ -546,7 +552,7 @@ function switchTab(name) {
 }
 
 async function init() {
-  const resp = await fetch("questions.json");
+  const resp = await fetch("questions.json?v=" + Date.now(), { cache: "no-store" });
   const rawConcepts = await resp.json();
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || defaultState();
 
@@ -566,7 +572,8 @@ async function init() {
       variants: validVars,
       tier: prev ? prev.tier : "core",
       state: prev ? prev.state : { difficulty: 5.0, stability: 0.0, last_review_day: -1.0, reps: 0, lapses: 0 },
-      last_variant_id: prev ? prev.last_variant_id : null
+      last_variant_id: prev ? prev.last_variant_id : null,
+      last_correct_display: prev ? (prev.last_correct_display ?? null) : null
     };
   }
   renderNextQuestion();
