@@ -1,4 +1,5 @@
-const ANALYTICS_URL = "https://script.google.com/macros/s/AKfycbxCW_pFu4ZeEjBu-L5mwxwGguyrcSY9Fxz-WVg0XtpEY2fVQOnt9v2HE-skdspwOIGx7w/exec";
+const ANALYTICS_URL = "https://script.google.com/macros/s/AKfycbxCW_pFu4ZeEjBu-L5mwxwGguyrcSY9Fxz-WVg0XtpEY2fVQOnt9v2HE-skdspw0IGx7w/exec";
+
 const USER_ID_KEY = "hfe_anon_user_id_v1";
 
 function getAnonUserId() {
