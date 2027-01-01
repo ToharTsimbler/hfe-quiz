@@ -1,3 +1,15 @@
+const ANALYTICS_URL = "https://script.google.com/macros/s/AKfycbxCW_pFu4ZeEjBu-L5mwxwGguyrcSY9Fxz-WVg0XtpEY2fVQOnt9v2HE-skdspwOIGx7w/exec";
+const USER_ID_KEY = "hfe_anon_user_id_v1";
+
+function getAnonUserId() {
+  let uid = localStorage.getItem(USER_ID_KEY);
+  if (!uid) {
+    uid = "u_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36);
+    localStorage.setItem(USER_ID_KEY, uid);
+  }
+  return uid;
+}
+
 const STORAGE_KEY = "hfe_fsrs_state_v1";
 const HEB = ["א", "ב", "ג", "ד"];
 const SOURCE_LABELS = {
@@ -390,6 +402,22 @@ function answer(displayIdx, conf) {
     }
   }
   saveState();
+
+  if (ANALYTICS_URL && ANALYTICS_URL.startsWith("http")) {
+    fetch(ANALYTICS_URL, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({
+        user_id: getAnonUserId(),
+        topic: c.topic,
+        concept_id: c.concept_id,
+        is_correct: isCorrect,
+        rating: RatingName[rating],
+        rt_sec: Number(rtSec.toFixed(1))
+      })
+    }).catch(() => {});
+  }
 
   document.getElementById(`opt-${correctDisplay}`)?.classList.add("correct");
   if (displayIdx >= 0 && !isCorrect) document.getElementById(`opt-${displayIdx}`)?.classList.add("wrong");
